@@ -225,6 +225,12 @@ async function abrirPago(nav, btn, av) {
     h('div', { class: 'grid2' },
       campo({ id: 'vence', label: 'Vencimiento', required: true, autocomplete: 'cc-exp', inputmode: 'numeric', maxlength: 5, hint: 'MM/AA' }),
       campo({ id: 'cvv', label: 'Código de seguridad', required: true, autocomplete: 'cc-csc', inputmode: 'numeric', maxlength: 4 })), faf);
+  // Vencimiento: deja solo dígitos y pone el "/" después del mes (1127 -> 11/27). Con 2 dígitos o menos no
+  // agrega la barra, así el usuario puede borrar hacia atrás sin quedar pegado en ella.
+  form.vence.addEventListener('input', () => {
+    const d = form.vence.value.replace(/\D/g, '').slice(0, 4);
+    form.vence.value = d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d;
+  });
   const pagar = h('button', { type: 'submit', class: 'btn' }, `Pagar ${clp(r.total)}`);
   form.append(h('div', { class: 'modal-actions' }, h('button', { type: 'button', class: 'btn secondary', onclick: m.cerrar }, 'Cancelar'), pagar));
   form.addEventListener('submit', (e) => {
