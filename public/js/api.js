@@ -56,28 +56,59 @@ export const put = (u, b) => api('PUT', u, b);
 export const patch = (u, b) => api('PATCH', u, b);
 export const del = (u) => api('DELETE', u);
 
-// ---- Carrito (vive en el navegador hasta que se reserva) ----
+// ---- Box (vive en el navegador hasta que se reserva) ----
+// Es el mismo carrito de antes, con un tamaño de caja (4 ó 6) que pone el tope de galletas.
+// La caja puede ir incompleta: se cobran solo las galletas que lleva.
 const CK = 'brookies.carrito';
+const CAJA_K = 'brookies.caja';
+export const TAMANOS_CAJA = [4, 6];
 let carrito = [];
+let caja = 6;
 try { carrito = JSON.parse(localStorage.getItem(CK)) || []; } catch (e) { carrito = []; }
-const guardar = () => { try { localStorage.setItem(CK, JSON.stringify(carrito)); } catch (e) { /* ignorar */ } window.dispatchEvent(new Event('carrito')); };
+try { caja = TAMANOS_CAJA.includes(Number(localStorage.getItem(CAJA_K))) ? Number(localStorage.getItem(CAJA_K)) : 6; } catch (e) { caja = 6; }
+const guardar = () => {
+  try { localStorage.setItem(CK, JSON.stringify(carrito)); localStorage.setItem(CAJA_K, String(caja)); } catch (e) { /* ignorar */ }
+  window.dispatchEvent(new Event('carrito'));
+};
 
 export const getCarrito = () => carrito;
+export const getCaja = () => caja;
 export const cantidadTotal = () => carrito.reduce((s, l) => s + l.cantidad, 0);
 export const totalCarrito = () => carrito.reduce((s, l) => s + l.precio * l.cantidad, 0);
+export const espacioLibre = () => caja - cantidadTotal();
+
+/** Suma una galleta a la box. Devuelve false si la caja ya está llena. */
 export function agregar(p, n = 1) {
+  if (espacioLibre() < n) return false;
   const l = carrito.find((x) => x.id === p.id_producto);
-  if (l) l.cantidad = Math.min(50, l.cantidad + n);
-  else carrito.push({ id: p.id_producto, nombre: p.nombre, precio: p.precio, cantidad: n });
+  if (l) l.cantidad += n;
+  else carrito.push({ id: p.id_producto, nombre: p.nombre, precio: p.precio, imagen_url: p.imagen_url || null, cantidad: n });
   guardar();
+  return true;
 }
 export function cambiar(id, n) {
   const l = carrito.find((x) => x.id === id);
   if (!l) return;
+  if (n > 0 && espacioLibre() < n) return;
   l.cantidad += n;
   if (l.cantidad < 1) carrito = carrito.filter((x) => x.id !== id);
-  if (l.cantidad > 50) l.cantidad = 50;
   guardar();
 }
 export function quitar(id) { carrito = carrito.filter((x) => x.id !== id); guardar(); }
 export function vaciar() { carrito = []; guardar(); }
+
+/** Cambia el tamaño de la caja. Si se achica y sobran galletas, se sacan las últimas que se agregaron. */
+export function setCaja(n) {
+  if (!TAMANOS_CAJA.includes(n)) return 0;
+  caja = n;
+  let sobran = Math.max(0, cantidadTotal() - caja);
+  const quitadas = sobran;
+  for (let i = carrito.length - 1; i >= 0 && sobran > 0; i--) {
+    const saca = Math.min(sobran, carrito[i].cantidad);
+    carrito[i].cantidad -= saca;
+    sobran -= saca;
+  }
+  carrito = carrito.filter((l) => l.cantidad > 0);
+  guardar();
+  return quitadas;
+}

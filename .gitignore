@@ -3,3 +3,5 @@ node_modules/
 *.pem
 *.log
 Claude outputs/
+respaldo/
+respaldo.tar.gz*

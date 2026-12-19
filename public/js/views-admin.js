@@ -26,20 +26,55 @@ export async function adminPedidos(root, nav) {
       try { await patch(`/api/v1/orders/${p.id_pedido}/status`, { estado: SIG[p.estado] }); toast(`Pedido ${p.id_pedido}: ${ESTADOS[SIG[p.estado]][0]}`); await cargar(); } catch (e) { av.replaceChildren(alerta('error', 'No se pudo cambiar el estado.', e.message)); }
     });
   }
+  const hoy = h('section', { class: 'hoy', 'aria-labelledby': 'hoy-h', 'aria-live': 'polite' });
+
+  /** Barra horizontal; el ancho va por CSSOM porque la política de contenido bloquea los style="" en línea. */
+  const barra = (k) => { const r = h('span'); r.style.width = `${Math.max(4, Math.round(k * 100))}%`; return h('span', { class: 'barra', 'aria-hidden': 'true' }, r); };
+
+  /** Resumen del día, calculado con los pedidos que ya trae el listado (sin consulta extra al servidor). */
+  function pintarHoy(todos) {
+    const inicio = new Date(); inicio.setHours(0, 0, 0, 0);
+    const delDia = todos.filter((p) => new Date(p.fecha) >= inicio);
+    const total = delDia.reduce((s, p) => s + p.total, 0);
+    const galletas = delDia.reduce((s, p) => s + p.items.reduce((t, i) => t + i.cantidad, 0), 0);
+    const suma = (clave) => {
+      const m = new Map();
+      for (const [k, v] of clave) m.set(k, (m.get(k) || 0) + v);
+      return [...m].sort((a, b) => b[1] - a[1]);
+    };
+    const comunas = suma(delDia.map((p) => [p.despacho ? p.despacho.comuna : 'Sin despacho', p.total]));
+    const sabores = suma(delDia.flatMap((p) => p.items.map((i) => [i.nombre, i.cantidad]))).slice(0, 5);
+    const max = comunas.length ? comunas[0][1] : 1;
+    hoy.replaceChildren(
+      h('div', { class: 'hoy-total' }, h('p', { class: 'script' }, 'Vendido hoy'), h('p', { id: 'hoy-h', class: 'hoy-monto' }, clp(total)),
+        h('p', {}, `${delDia.length} pedido${delDia.length === 1 ? '' : 's'} · ${galletas} galleta${galletas === 1 ? '' : 's'}`)),
+      h('div', {}, h('h2', {}, 'Por comuna'), comunas.length
+        ? h('ul', { class: 'barras' }, comunas.map(([c, v]) => h('li', {}, h('span', {}, c), h('span', {}, clp(v)),
+          barra(v / max))))
+        : h('p', {}, 'Todavía no hay ventas hoy.')),
+      h('div', {}, h('h2', {}, 'Sabores más pedidos'), sabores.length
+        ? h('ol', { class: 'sabores' }, sabores.map(([n, q]) => h('li', {}, h('span', {}, n), h('strong', {}, q))))
+        : h('p', {}, 'Sin datos todavía.')));
+  }
+
   async function cargar() {
     try {
-      const data = await get(`/api/v1/orders${filtro ? `?estado=${filtro}` : ''}`);
+      const todos = await get('/api/v1/orders');
+      pintarHoy(todos);
+      const data = filtro ? todos.filter((p) => p.estado === filtro) : todos;
       cuerpo.replaceChildren(data.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('caption', {}, `${data.length} pedidos`),
-        h('thead', {}, h('tr', {}, ['N°', 'Fecha', 'Cliente', 'Productos', 'Total', 'Estado', 'Acción'].map((t, k) => h('th', { scope: 'col', class: k === 4 ? 'num' : '' }, t)))),
+        h('thead', {}, h('tr', {}, ['N°', 'Fecha', 'Cliente', 'Galletas', 'Despacho', 'Total', 'Estado', 'Acción'].map((t, k) => h('th', { scope: 'col', class: k === 5 ? 'num' : '' }, t)))),
         h('tbody', {}, data.map((p) => {
           const b = SIG[p.estado] ? h('button', { type: 'button', class: 'btn small' }, `Pasar a ${ESTADOS[SIG[p.estado]][0].toLowerCase()}`) : null;
           if (b) b.addEventListener('click', () => avanzar(p, b));
           return h('tr', {}, h('td', {}, p.id_pedido), h('td', { class: 'nowrap' }, fecha(p.fecha)), h('td', {}, p.cliente.nombre),
-            h('td', { class: 'col-productos' }, p.items.map((i) => `${i.cantidad} × ${i.nombre}`).join(', ')), h('td', { class: 'num' }, clp(p.total)), h('td', {}, estadoTag(p.estado)), h('td', {}, b || h('span', { class: 'muted' }, 'Sin acciones')));
+            h('td', { class: 'col-productos' }, p.caja ? h('strong', {}, `Box de ${p.caja}: `) : null, p.items.map((i) => `${i.cantidad} × ${i.nombre}`).join(', ')),
+            h('td', { class: 'col-productos' }, p.despacho ? [`${p.despacho.direccion}, ${p.despacho.comuna}`, p.despacho.referencia ? h('span', { class: 'muted small' }, ` (${p.despacho.referencia})`) : null] : h('span', { class: 'muted' }, 'Sin despacho')),
+            h('td', { class: 'num' }, clp(p.total)), h('td', {}, estadoTag(p.estado)), h('td', {}, b || h('span', { class: 'muted' }, 'Sin acciones')));
         })))) : vacio('No hay pedidos con ese estado.'));
     } catch (e) { cuerpo.replaceChildren(alerta('error', 'No pudimos cargar los pedidos.', e.message)); }
   }
-  root.append(h('h1', {}, 'Administración'), pestanas('pedidos'), sel, av, cuerpo);
+  root.append(h('h1', {}, 'Administración'), pestanas('pedidos'), hoy, sel, av, cuerpo);
   cuerpo.append(skeletons(2));
   await cargar();
   const t = setInterval(cargar, 15000);

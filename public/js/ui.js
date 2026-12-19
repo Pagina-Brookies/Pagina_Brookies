@@ -145,6 +145,6 @@ export function descargar(nombre, contenido, tipo) {
 export const ESTADOS = {
   recibido: ['Recibido', 'wait'],
   en_preparacion: ['En preparación', 'warn'],
-  listo: ['Listo para retirar', 'ok'],
+  listo: ['Despachado', 'ok'],
 };
 export const estadoTag = (e) => h('span', { class: `status ${ESTADOS[e][1]}` }, ESTADOS[e][0]);

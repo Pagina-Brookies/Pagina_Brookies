@@ -15,6 +15,8 @@ function toReserva(r) {
     estado: r.estado,
     total: totalDe(r.items),
     expira_en: r.expira_en,
+    caja: r.caja || null,
+    despacho: r.despacho || null,
     items: r.items.map((i) => ({ id_producto: i.producto_id, nombre: i.nombre, precio_unitario: i.precio_unitario, cantidad: i.cantidad })),
   };
 }
@@ -25,6 +27,8 @@ function toPedido(p) {
     fecha: p.fecha,
     estado: p.estado,
     total: p.total,
+    caja: p.caja || null,
+    despacho: p.despacho || null,
     cliente: { id_usuario: p.cliente._id, nombre: p.cliente.nombre },
     items: p.items.map((i) => ({
       id_producto: i.producto_id, nombre: i.nombre, precio_unitario: i.precio_unitario, cantidad: i.cantidad, subtotal: i.precio_unitario * i.cantidad,
@@ -67,7 +71,7 @@ async function liberar(consumo, session) {
  * RF05: reserva el stock del carrito por RESERVA_MIN minutos. Cada insumo se reserva con un update
  * condicional (stock libre >= necesario), que es atómico: dos clientes no pueden quedarse con el último stock.
  */
-async function reserve(user, items) {
+async function reserve(user, items, { caja = null, despacho = null } = {}) {
   await releaseExpired();
   const ids = items.map((i) => i.producto_id);
   const productos = await Producto.findManyWithStock(ids);
@@ -102,7 +106,7 @@ async function reserve(user, items) {
       }
       const _id = await nextId('reservas', session);
       const doc = {
-        _id, cliente: { _id: user._id, nombre: user.nombre }, items: lineas, insumos: consumo, estado: 'activa',
+        _id, cliente: { _id: user._id, nombre: user.nombre }, items: lineas, insumos: consumo, estado: 'activa', caja, despacho,
         creada_en: new Date(), expira_en: new Date(Date.now() + RESERVA_MIN * 60000),
       };
       await col('reservas').insertOne(doc, { session });
@@ -161,6 +165,8 @@ async function pay(user, id, numero_tarjeta) {
       fecha: new Date(),
       estado: 'recibido',
       items: r.items,
+      caja: r.caja || null,
+      despacho: r.despacho || null,
       total,
       pago: { monto: total, metodo_pago: 'tarjeta', token_transaccion: `tok_${auth.codigo}`, estado_pago: 'aprobado', fecha_pago: new Date() },
     };
