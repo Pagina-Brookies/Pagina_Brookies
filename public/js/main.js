@@ -13,8 +13,9 @@ const nav = {
 
 // [patrón, función, título, acceso]  acceso: null = público, 'cliente', 'admin', 'sesion'
 const RUTAS = [
-  [/^\/$/, (r, n) => C.menu(r, n), 'Menú', null],
-  [/^\/carrito$/, (r, n) => C.carrito(r, n), 'Tu pedido', null],
+  [/^\/$/, (r, n, m, q) => C.inicio(r, n, m, q), 'Cookies NY', null],
+  [/^\/box$/, (r, n, m, q) => C.box(r, n, m, q), 'Arma tu box', null],
+  [/^\/carrito$/, () => { location.replace('#/box'); }, 'Arma tu box', null], // links antiguos
   [/^\/pedido\/(\d+)$/, (r, n, m, q) => C.pedido(r, n, m[1], q), 'Pedido', 'sesion'],
   [/^\/pedidos$/, (r) => C.pedidos(r), 'Mis pedidos', 'cliente'],
   [/^\/perfil$/, (r) => C.perfil(r), 'Mi perfil', 'sesion'],
@@ -22,7 +23,7 @@ const RUTAS = [
   [/^\/registro$/, (r, n) => C.registro(r, n), 'Crear cuenta', null],
   [/^\/recuperar$/, (r) => C.recuperar(r), 'Recuperar contraseña', null],
   [/^\/restablecer$/, (r, n, m, q) => C.restablecer(r, n, m, q), 'Crear contraseña nueva', null],
-  [/^\/local$/, (r) => C.local(r), 'El local', null],
+  [/^\/local$/, () => { location.replace('#/?ir=despacho'); }, 'Despacho', null], // ya no hay local: se vende con despacho
   [/^\/admin\/pedidos$/, (r, n) => A.adminPedidos(r, n), 'Administración: pedidos', 'admin'],
   [/^\/admin\/insumos$/, (r) => A.adminInsumos(r), 'Administración: insumos', 'admin'],
   [/^\/admin\/menu$/, (r) => A.adminMenu(r), 'Administración: menú', 'admin'],
@@ -32,11 +33,11 @@ const RUTAS = [
 function pintarNav() {
   const actual = location.hash.slice(1).split('?')[0] || '/';
   const link = (href, texto, extra) => h('a', { href: `#${href}`, 'aria-current': actual === href ? 'page' : false }, texto, extra);
-  const items = [link('/', 'Menú'), link('/local', 'El local')];
+  const items = [link('/?ir=carta', 'La carta'), link('/?ir=despacho', 'Despacho')];
   if (esAdmin()) items.push(link('/admin/pedidos', 'Administración'));
   else {
     const n = cantidadTotal();
-    items.push(link('/carrito', 'Carrito', n ? h('span', { class: 'badge', 'aria-label': `${n} productos` }, n) : null));
+    items.push(link('/box', 'Arma tu box', n ? h('span', { class: 'badge', 'aria-label': `${n} galletas en tu box` }, n) : null));
   }
   items.push(h('span', { class: 'sep', 'aria-hidden': 'true' }));
   const s = getSesion();
@@ -61,17 +62,17 @@ function render() {
   document.getElementById('nav-toggle').setAttribute('aria-expanded', 'false');
   pintarNav();
   if (!hit) {
-    document.title = 'No encontrada | Brookies Coffee';
-    root.append(h('h1', {}, 'Página no encontrada'), h('p', {}, 'La dirección no existe. ', h('a', { href: '#/' }, 'Volver al menú')));
+    document.title = "No encontrada | Brookie's";
+    root.append(h('h1', {}, 'Página no encontrada'), h('p', {}, 'La dirección no existe. ', h('a', { href: '#/' }, 'Volver al inicio')));
     return;
   }
   const [[, fn, titulo, acceso], m] = hit;
   if ((acceso === 'cliente' && !esCliente()) || (acceso === 'sesion' && !getSesion()) || (acceso === 'admin' && !esAdmin())) {
     if (!getSesion()) { sessionStorage.setItem('brookies.vuelta', `#${ruta}`); location.hash = '#/ingresar'; return; }
-    root.append(h('h1', {}, 'Sin permiso'), h('p', {}, 'Tu cuenta no puede ver esta página. ', h('a', { href: '#/' }, 'Volver al menú')));
+    root.append(h('h1', {}, 'Sin permiso'), h('p', {}, 'Tu cuenta no puede ver esta página. ', h('a', { href: '#/' }, 'Volver al inicio')));
     return;
   }
-  document.title = `${titulo} | Brookies Coffee`;
+  document.title = `${titulo} | Brookie's`;
   fn(root, nav, m, query);
   root.focus({ preventScroll: true }); // el lector de pantalla anuncia la nueva página
   window.scrollTo(0, 0);

@@ -5,14 +5,18 @@
   "main": "server.js",
   "private": true,
   "engines": {
-    "node": ">=18"
+    "node": "26.x"
   },
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
     "db:seed": "node scripts/seed.js",
     "queries": "node scripts/queries.js",
-    "test": "node --test"
+    "test": "node --test",
+    "admin:crear": "node scripts/crear-admin.js",
+    "respaldo": "node scripts/respaldo.js",
+    "restaurar": "node scripts/restaurar.js",
+    "galletas:cargar": "node scripts/cargar-galletas.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

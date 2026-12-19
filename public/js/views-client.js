@@ -1,12 +1,7 @@
-import { get, post, put, del, setSesion, getSesion, esCliente, getCarrito, agregar, cambiar, quitar, vaciar, totalCarrito } from './api.js';
+import { get, post, put, del, setSesion, getSesion, esCliente, getCarrito, agregar, cambiar, vaciar, totalCarrito, cantidadTotal, getCaja, setCaja, espacioLibre, TAMANOS_CAJA } from './api.js';
 import { h, clp, fecha, toast, alerta, mostrarErrores, campo, skeletons, vacio, ocupado, estadoTag, ESTADOS, modal } from './ui.js';
 
 const aviso = () => h('div', { class: 'aviso', 'aria-live': 'polite' });
-
-// ------------------------------------------------------------------ Menú (RF04)
-const CATEGORIAS = ['todas', 'Café', 'Té', 'Galleta'];
-const APTO = { sin_gluten: 'Sin gluten', sin_lactosa: 'Sin lactosa', vegano: 'Vegano' };
-const FILTROS_INICIALES = { name: '', suitable_for: '', preparation: '', sort: 'nombre', ocultarAgotados: false };
 
 /** Foto del producto, o el logo como relleno si todavía no tiene una. */
 function foto(p, clase) {
@@ -15,186 +10,228 @@ function foto(p, clase) {
     : h('div', { class: `${clase} sin-foto`, 'aria-hidden': 'true' }, h('img', { src: 'img/logo.svg', alt: '' }));
 }
 
-export function menu(root, nav) {
-  const f = { category: 'todas', ...FILTROS_INICIALES };
-  const lista = h('div', { 'aria-live': 'polite' });
-  const cartBox = h('aside', { class: 'cart', 'aria-label': 'Carrito' });
-  let temporizador;
-  let pedido = 0; // evita que una respuesta lenta pise a una más reciente
+/** Las galletas del menú: las que el administrador dejó a la venta. Las agotadas van al final, marcadas. */
+async function galletas() {
+  const data = await get('/api/v1/products?category=Galleta&available=false');
+  const venta = data.filter((p) => p.disponible);
+  return [...venta.filter((p) => p.disponible_efectivo), ...venta.filter((p) => !p.disponible_efectivo)];
+}
 
-  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Categoría' });
-  function pintarChips() {
-    chips.replaceChildren(...CATEGORIAS.map((c) => h('button', {
-      type: 'button', class: 'chip', 'aria-pressed': String(f.category === c),
-      onclick: () => { f.category = c; pintarChips(); ajustarApto(); cargar(); },
-    }, c === 'todas' ? 'Todas' : c)));
-  }
+/** Suma una galleta a la box y avisa; si la caja está llena, lo dice en vez de agregarla. */
+function sumar(p) {
+  if (agregar(p)) toast(`${p.nombre} en tu box (${cantidadTotal()} de ${getCaja()})`);
+  else toast(`Tu box de ${getCaja()} está llena. Sácale una o cámbiala por una más grande.`);
+}
 
-  // Filtros y orden: plegados bajo un botón para que el menú no se llene de controles
-  const panel = h('form', { id: 'panel-filtros', class: 'filters', role: 'search', 'aria-label': 'Filtros y orden', hidden: true, onsubmit: (e) => e.preventDefault() },
-    campo({ id: 'f-name', label: 'Buscar por nombre', type: 'search', maxlength: 100, opcional: false }),
-    campo({ id: 'f-apto', label: 'Apto para', options: [['', 'Cualquiera'], ...Object.entries(APTO)] }),
-    campo({ id: 'f-prep', label: 'Preparación', options: [['', 'Cualquiera'], ['caliente', 'Caliente'], ['frio', 'Frío'], ['no_aplica', 'No aplica']] }),
-    campo({ id: 'f-sort', label: 'Ordenar por', options: [['nombre', 'Nombre'], ['precio', 'Precio, de menor a mayor'], ['mas_vendido', 'Más vendido']] }),
-    h('div', { class: 'field' }, h('label', { class: 'check', for: 'f-agot' }, h('input', { id: 'f-agot', type: 'checkbox' }), 'Ocultar agotados')),
-    h('div', { class: 'field' }, h('button', { type: 'reset', class: 'btn secondary small' }, 'Limpiar filtros')));
-  const contador = h('span', { class: 'badge', hidden: true });
-  const btnFiltros = h('button', { type: 'button', class: 'btn secondary filtros-btn', 'aria-expanded': 'false', 'aria-controls': 'panel-filtros' },
-    h('span', { 'aria-hidden': 'true' }, '☰'), 'Filtros', contador);
-  btnFiltros.addEventListener('click', () => {
-    panel.hidden = !panel.hidden;
-    btnFiltros.setAttribute('aria-expanded', String(!panel.hidden));
-    if (!panel.hidden) panel.querySelector('input').focus();
-  });
-
-  function leerFiltros() {
-    f.name = panel.querySelector('#f-name').value.trim();
-    f.suitable_for = panel.querySelector('#f-apto').value;
-    f.preparation = panel.querySelector('#f-prep').value;
-    f.sort = panel.querySelector('#f-sort').value;
-    f.ocultarAgotados = panel.querySelector('#f-agot').checked;
-    const activos = ['name', 'suitable_for', 'preparation', 'ocultarAgotados'].filter((k) => f[k]).length + (f.sort !== 'nombre' ? 1 : 0);
-    contador.hidden = !activos;
-    contador.textContent = String(activos);
-    contador.setAttribute('aria-label', `${activos} activos`);
-  }
-  // café y té no llevan gluten: "Sin gluten" solo se ofrece en Todas y Galleta
-  function ajustarApto() {
-    const sel = panel.querySelector('#f-apto');
-    const opcion = sel.querySelector('option[value="sin_gluten"]');
-    const aplica = f.category === 'todas' || f.category === 'Galleta';
-    opcion.hidden = !aplica;
-    opcion.disabled = !aplica;
-    if (!aplica && sel.value === 'sin_gluten') { sel.value = ''; leerFiltros(); }
-  }
-  panel.addEventListener('input', (e) => {
-    leerFiltros();
-    clearTimeout(temporizador);
-    temporizador = setTimeout(cargar, e.target.id === 'f-name' ? 300 : 0);
-  });
-  panel.addEventListener('reset', () => setTimeout(() => { leerFiltros(); cargar(); }, 0)); // el reset cambia los valores después del evento
+// ------------------------------------------------------------------ Portada y carta (RF04)
+export function inicio(root, nav, m, query) {
+  const carta = h('div', { class: 'carta-grid', 'aria-live': 'polite' }, skeletons(6));
+  const muestra = h('div', { class: 'box-muestra', 'aria-hidden': 'true' });
+  const despacho = h('div', { class: 'despacho-grid' });
 
   function tarjeta(p) {
-    const agotado = !p.disponible_efectivo;
-    const cant = { v: 1 };
-    const out = h('output', { 'aria-live': 'polite' }, '1');
-    const mas = (d) => { cant.v = Math.max(1, Math.min(50, cant.v + d)); out.textContent = String(cant.v); };
-    return h('li', {},
-      h('article', { class: `card${agotado ? ' agotado' : ''}`, 'aria-labelledby': `p-${p.id_producto}` },
-        h('div', { class: 'card-media' }, foto(p, 'card-img'), agotado ? h('span', { class: 'ribbon' }, 'Agotado') : null),
-        h('div', { class: 'card-body' },
-          h('h3', { id: `p-${p.id_producto}` }, p.nombre),
-          h('p', { class: 'muted small' }, p.descripcion || ''),
-          h('div', { class: 'tags' },
-            h('span', { class: 'tag' }, p.categoria),
-            p.tipo_preparacion !== 'no_aplica' ? h('span', { class: 'tag' }, p.tipo_preparacion === 'frio' ? 'Frío' : 'Caliente') : null,
-            p.apto_para.map((a) => h('span', { class: 'tag' }, APTO[a]))),
-          h('p', { class: 'price' }, clp(p.precio)),
-          h('div', { class: 'actions' },
-            agotado ? h('span', { class: 'status bad' }, 'Agotado') : [
-              h('div', { class: 'qty', role: 'group', 'aria-label': `Cantidad de ${p.nombre}` },
-                h('button', { type: 'button', 'aria-label': 'Una menos', onclick: () => mas(-1) }, '−'), out,
-                h('button', { type: 'button', 'aria-label': 'Una más', onclick: () => mas(1) }, '+')),
-              h('button', { type: 'button', class: 'btn small', onclick: () => { agregar(p, cant.v); toast(`${cant.v} × ${p.nombre} en el carrito`); } }, 'Agregar'),
-            ]))));
+    const agotada = !p.disponible_efectivo;
+    return h('li', {}, h('article', { class: `galleta${agotada ? ' agotada' : ''}`, 'aria-labelledby': `g-${p.id_producto}` },
+      foto(p, 'galleta-img'),
+      h('h3', { id: `g-${p.id_producto}`, class: 'script' }, p.nombre),
+      h('p', { class: 'galleta-desc' }, p.descripcion || ''),
+      h('div', { class: 'galleta-pie' },
+        h('span', { class: 'precio' }, clp(p.precio)),
+        agotada ? h('span', { class: 'status bad' }, 'Agotada por hoy')
+          : h('button', { type: 'button', class: 'btn oscuro small', onclick: () => sumar(p) }, 'Sumar a mi box'))));
   }
 
   async function cargar() {
-    const mi = ++pedido;
-    lista.replaceChildren(skeletons(8));
-    const q = new URLSearchParams();
-    q.set('category', f.category);
-    q.set('available', 'false'); // los agotados también se muestran, marcados
-    for (const k of ['name', 'suitable_for', 'preparation']) if (f[k]) q.set(k, f[k]);
-    if (f.sort !== 'nombre') q.set('sort', f.sort);
     try {
-      let data = await get(`/api/v1/products?${q}`);
-      if (mi !== pedido) return;
-      // los que el administrador sacó del menú no se muestran; los agotados sí, al final
-      data = data.filter((p) => p.disponible && (!f.ocultarAgotados || p.disponible_efectivo));
-      data = [...data.filter((p) => p.disponible_efectivo), ...data.filter((p) => !p.disponible_efectivo)];
-      const agotados = data.filter((p) => !p.disponible_efectivo).length;
-      lista.replaceChildren(
-        h('p', { class: 'muted', role: 'status' }, `${data.length} ${data.length === 1 ? 'producto' : 'productos'}`, agotados ? `, ${agotados} agotado${agotados === 1 ? '' : 's'} por ahora` : ''),
-        data.length ? h('ul', { class: 'cards' }, data.map(tarjeta))
-          : vacio('Ningún producto coincide con esos filtros. Pruebe quitando alguno.'));
-    } catch (e) {
-      if (mi === pedido) lista.replaceChildren(alerta('error', 'No pudimos cargar el menú.', e.message));
-    }
+      const data = await galletas();
+      carta.replaceChildren(data.length ? h('ul', { class: 'carta-lista' }, data.map(tarjeta)) : vacio('Pronto vas a ver aquí nuestras galletas.'));
+      // la muestra de la box usa las primeras galletas con foto: 4 llenas y 2 por llenar
+      const fotos = data.filter((p) => p.imagen_url).slice(0, 4);
+      muestra.replaceChildren(...fotos.map((p) => foto(p, 'slot lleno')), ...Array.from({ length: 6 - fotos.length }, () => h('span', { class: 'slot' })));
+    } catch (e) { carta.replaceChildren(alerta('error', 'No pudimos cargar la carta.', e.message)); }
   }
 
-  const avCart = aviso();
-  function pintarCarrito() {
-    const c = getCarrito();
-    cartBox.replaceChildren(h('h2', { id: 'cart-h' }, 'Tu carrito'));
-    cartBox.setAttribute('aria-labelledby', 'cart-h');
-    if (!c.length) { cartBox.append(h('p', { class: 'muted' }, 'Aún no agregas productos. Elige algo del menú.')); return; }
-    const pagar = h('button', { type: 'button', class: 'btn block' }, 'Pagar');
-    pagar.addEventListener('click', () => abrirPago(nav, pagar, avCart));
-    cartBox.append(h('ul', { class: 'cart-list' }, c.map((l) => h('li', {},
-      h('span', {}, `${l.cantidad} × ${l.nombre}`),
-      h('span', {}, clp(l.precio * l.cantidad)),
-      h('span', { class: 'qty', role: 'group', 'aria-label': `Cantidad de ${l.nombre}` },
-        h('button', { type: 'button', 'aria-label': `Quitar una unidad de ${l.nombre}`, onclick: () => cambiar(l.id, -1) }, '−'),
-        h('button', { type: 'button', 'aria-label': `Agregar una unidad de ${l.nombre}`, onclick: () => cambiar(l.id, 1) }, '+'),
-        h('button', { type: 'button', class: 'btn danger small', onclick: () => quitar(l.id) }, 'Quitar'))))),
-    h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, clp(totalCarrito()))),
-    avCart, pagar, h('p', { class: 'small center' }, h('a', { href: '#/carrito' }, 'Ver el detalle del pedido')));
+  async function cargarDespacho() {
+    try {
+      const l = await get('/api/v1/local');
+      const d = l.despacho;
+      const bloque = (t, v) => h('div', { class: 'panel' }, h('h3', {}, t), h('p', {}, v));
+      despacho.replaceChildren(
+        bloque('Comunas', d.comunas.join(' · ')),
+        bloque('Costo de envío', d.costo || 'Te lo confirmamos al recibir tu pedido.'),
+        bloque('Horario', d.horario || 'Te avisamos cuando sale tu pedido.'),
+        bloque('¿Dudas?', h('span', {}, 'Escríbenos a ', h('a', { href: `https://www.instagram.com/${l.instagram}/`, target: '_blank', rel: 'noopener noreferrer' }, `@${l.instagram}`))));
+    } catch (e) { despacho.replaceChildren(alerta('error', 'No pudimos cargar los datos de despacho.', e.message)); }
   }
-  const onCarrito = () => pintarCarrito();
+
+  root.classList.add('ancho-completo');
+  nav.limpiar(() => root.classList.remove('ancho-completo'));
+  root.append(
+    h('section', { class: 'hero', 'aria-labelledby': 'hero-h' },
+      h('p', { class: 'script neon' }, 'Cookies NY horneadas al momento'),
+      h('h1', { id: 'hero-h', class: 'hero-titulo' }, 'Chewy', h('span', { class: 'sr-only' }, ' New York')),
+      h('img', { class: 'hero-img', src: 'img/hero-nut-york.webp', alt: 'Galleta Nut York con avellanas', width: 600, height: 600 }),
+      h('p', { class: 'hero-titulo rojo', 'aria-hidden': 'true' }, 'New York'),
+      h('p', { class: 'hero-texto' }, 'Gruesas, blandas al centro y calientitas a tu puerta. Elige tus sabores, arma tu box y te la llevamos.'),
+      h('p', { class: 'hero-acciones' }, h('a', { class: 'btn grande', href: '#/box' }, 'Arma tu box'), h('a', { class: 'btn secondary grande', href: '#/?ir=carta' }, 'Ver la carta'))),
+    h('section', { id: 'carta', class: 'franja rosada', 'aria-labelledby': 'carta-h' },
+      h('div', { class: 'contenido' },
+        h('div', { class: 'franja-head' },
+          h('div', {}, h('p', { class: 'script' }, 'Signature collection'), h('h2', { id: 'carta-h', class: 'display' }, '¡Qué difícil elegir!')),
+          h('p', {}, 'Toca "Sumar a mi box" en las que quieras. Puedes repetir sabores.')),
+        carta)),
+    h('section', { class: 'franja roja', 'aria-labelledby': 'box-h' },
+      h('div', { class: 'contenido box-teaser' },
+        h('div', {},
+          h('p', { class: 'script' }, '¿Quién dijo que solo una?'),
+          h('h2', { id: 'box-h', class: 'display' }, 'Arma tu box'),
+          h('p', {}, 'Elige una caja de 4 ó 6 y llénala con los sabores que quieras, repetidos o todos distintos. ¿No la llenaste entera? Igual te la mandamos: pagas solo las galletas que van adentro.'),
+          h('a', { class: 'btn oscuro grande', href: '#/box' }, 'Empezar mi box')),
+        muestra)),
+    h('section', { id: 'despacho', class: 'franja', 'aria-labelledby': 'despacho-h' },
+      h('div', { class: 'contenido' },
+        h('p', { class: 'script neon' }, 'Calientita a tu puerta'),
+        h('h2', { id: 'despacho-h', class: 'display' }, 'Despacho'),
+        despacho)));
+
+  cargar();
+  cargarDespacho();
+  // los links del menú superior (#/?ir=carta) bajan a la sección
+  const ir = query.get('ir');
+  if (ir) setTimeout(() => document.getElementById(ir)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), 0);
+}
+
+// ------------------------------------------------------------------ Arma tu box (RF05)
+export function box(root, nav, m, query) {
+  const lista = h('div', { class: 'box-galletas', 'aria-live': 'polite' }, skeletons(6));
+  const slots = h('ul', { class: 'box-slots', 'aria-label': 'Galletas en tu box' });
+  const contador = h('span', { class: 'box-contador' });
+  const totalEl = h('strong', { class: 'box-total' });
+  const detalle = h('span', { class: 'muted small' });
+  const av = aviso();
+  const seguir = h('button', { type: 'button', class: 'btn grande' }, 'Continuar');
+  const tamanos = h('div', { class: 'tamanos', role: 'group', 'aria-label': 'Tamaño de la caja' });
+  let productos = [];
+
+  function pintar() {
+    const caja = getCaja();
+    const n = cantidadTotal();
+    tamanos.replaceChildren(...TAMANOS_CAJA.map((t) => h('button', {
+      type: 'button', 'aria-pressed': String(caja === t),
+      onclick: () => { const q = setCaja(t); if (q) toast(`Sacamos ${q} galleta${q === 1 ? '' : 's'}: no cabían en la caja de ${t}.`); },
+    }, `Box de ${t}`)));
+    // una casilla por galleta (las líneas se expanden por cantidad) y las vacías al final
+    const llenas = getCarrito().flatMap((l) => Array.from({ length: l.cantidad }, () => l));
+    slots.className = `box-slots de-${caja}`;
+    slots.replaceChildren(...llenas.map((l) => h('li', {}, h('button', { type: 'button', class: 'slot lleno', 'aria-label': `Sacar una ${l.nombre}`, onclick: () => cambiar(l.id, -1) },
+      l.imagen_url ? h('img', { src: l.imagen_url, alt: '' }) : h('span', { class: 'slot-nombre' }, l.nombre)))),
+    ...Array.from({ length: caja - n }, () => h('li', {}, h('span', { class: 'slot' }))));
+    contador.textContent = `${n} / ${caja}`;
+    totalEl.textContent = clp(totalCarrito());
+    detalle.textContent = n === 1 ? '1 galleta' : `${n} galletas`;
+    seguir.disabled = n === 0;
+    seguir.textContent = n === 0 ? 'Elige al menos una' : n < caja ? `Continuar con ${n} de ${caja}` : 'Continuar';
+    pintarGalletas();
+  }
+
+  function pintarGalletas() {
+    if (!productos.length) return;
+    const lleno = espacioLibre() <= 0;
+    lista.replaceChildren(h('ul', { class: 'box-opciones' }, productos.map((p) => {
+      const q = (getCarrito().find((l) => l.id === p.id_producto) || {}).cantidad || 0;
+      const agotada = !p.disponible_efectivo;
+      return h('li', {}, h('button', {
+        type: 'button', class: 'opcion', disabled: agotada || lleno,
+        'aria-label': agotada ? `${p.nombre}, agotada` : `Sumar ${p.nombre}${q ? `, llevas ${q}` : ''}`,
+        onclick: () => sumar(p),
+      }, foto(p, 'opcion-img'), h('span', { class: 'script' }, p.nombre), agotada ? h('span', { class: 'opcion-nota' }, 'Agotada') : null,
+      q ? h('span', { class: 'opcion-q', 'aria-hidden': 'true' }, `×${q}`) : null));
+    })));
+  }
+
+  async function cargar() {
+    try {
+      productos = await galletas();
+      if (!productos.length) { lista.replaceChildren(vacio('Todavía no hay galletas a la venta.')); return; }
+      pintarGalletas();
+    } catch (e) { lista.replaceChildren(alerta('error', 'No pudimos cargar las galletas.', e.message)); }
+  }
+
+  seguir.addEventListener('click', () => {
+    if (!getSesion()) { sessionStorage.setItem('brookies.vuelta', '#/box?paso=despacho'); location.hash = '#/ingresar'; return; }
+    if (!esCliente()) { av.replaceChildren(alerta('info', 'La cuenta de administrador no hace pedidos.', 'Ingrese con una cuenta de cliente.')); return; }
+    pasoDespacho(root, nav);
+  });
+
+  const onCarrito = () => pintar();
   window.addEventListener('carrito', onCarrito);
   nav.limpiar(() => window.removeEventListener('carrito', onCarrito));
 
-  root.append(h('h1', {}, 'Menú'),
-    h('div', { class: 'layout' },
-      h('section', { 'aria-label': 'Productos' }, h('div', { class: 'toolbar' }, chips, btnFiltros), panel, lista),
-      cartBox));
-  pintarChips(); pintarCarrito(); cargar();
+  root.append(h('h1', { class: 'display' }, 'Arma tu box'),
+    h('div', { class: 'box-layout' },
+      h('section', { class: 'box-caja', 'aria-labelledby': 'tu-box' },
+        tamanos,
+        h('div', { class: 'box-cabeza' }, h('h2', { id: 'tu-box', class: 'script' }, 'Tu box'), contador),
+        slots,
+        h('p', { class: 'muted small center' }, 'Toca una galleta de tu box para sacarla.')),
+      h('section', { 'aria-labelledby': 'elige-h' }, h('h2', { id: 'elige-h' }, 'Elige tus sabores'), lista)),
+    h('div', { class: 'box-barra' }, h('div', {}, detalle, totalEl), av, seguir));
+  pintar();
+  cargar();
+  if (query.get('paso') === 'despacho' && esCliente() && cantidadTotal()) pasoDespacho(root, nav);
 }
 
-// ------------------------------------------------------------------ Carrito y pago (RF05, RF06)
-export function carrito(root, nav) {
-  const c = getCarrito();
-  root.append(h('h1', {}, 'Tu pedido'));
-  if (!getSesion() || getSesion().usuario.rol !== 'cliente') {
-    root.append(alerta('info', 'Para pagar necesitas una cuenta de cliente.', ''),
-      h('p', {}, h('a', { class: 'btn', href: '#/ingresar' }, 'Ingresar'), ' ', h('a', { class: 'btn secondary', href: '#/registro' }, 'Crear cuenta')));
-  }
-  if (!c.length) { root.append(vacio('El carrito está vacío.'), h('p', {}, h('a', { href: '#/' }, 'Volver al menú'))); return; }
+/** Segundo paso de la box: a dónde la llevamos. Luego se reserva y se paga como siempre. */
+async function pasoDespacho(root, nav) {
+  root.replaceChildren(h('h1', { class: 'display' }, 'Despacho'), skeletons(1));
+  let local;
+  let yo = {};
+  try {
+    [local, yo] = await Promise.all([get('/api/v1/local'), get('/api/v1/users/me').catch(() => ({}))]);
+  } catch (e) { root.replaceChildren(h('h1', { class: 'display' }, 'Despacho'), alerta('error', 'No pudimos cargar las comunas de despacho.', e.message)); return; }
   const av = aviso();
-  const btn = h('button', { type: 'button', class: 'btn' }, 'Reservar y pagar');
-  btn.addEventListener('click', () => abrirPago(nav, btn, av));
-  // productos a la izquierda y el resumen con el total y los botones al costado, como en el menú
-  root.append(h('div', { class: 'layout' },
-    h('div', { class: 'table-wrap' }, h('table', {}, h('caption', {}, 'Productos del pedido'),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Producto'), h('th', { scope: 'col', class: 'num' }, 'Cantidad'), h('th', { scope: 'col', class: 'num' }, 'Subtotal'), h('th', { scope: 'col' }, 'Acciones'))),
-      h('tbody', {}, c.map((l) => h('tr', {}, h('td', {}, l.nombre), h('td', { class: 'num' }, l.cantidad), h('td', { class: 'num' }, clp(l.precio * l.cantidad)),
-        h('td', {}, h('button', { type: 'button', class: 'btn danger small', onclick: () => { quitar(l.id); nav.recargar(); } }, `Quitar ${l.nombre}`))))))),
-    h('div', { class: 'resumen' },
-      h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, clp(totalCarrito()))),
-      h('p', { class: 'muted' }, 'Al reservar, guardamos tu stock por 10 minutos mientras pagas.'),
-      av, h('p', {}, btn, ' ', h('a', { class: 'btn secondary', href: '#/' }, 'Seguir comprando')))));
+  const form = h('form', { class: 'form', novalidate: true },
+    campo({ id: 'comuna', name: 'despacho.comuna', label: 'Comuna', options: local.despacho.comunas.map((c) => [c, c]) }),
+    campo({ id: 'direccion', name: 'despacho.direccion', label: 'Dirección', required: true, value: yo.direccion || '', autocomplete: 'street-address', maxlength: 200, hint: 'Calle, número y depto si corresponde.' }),
+    campo({ id: 'referencia', name: 'despacho.referencia', label: 'Referencia para el repartidor', maxlength: 200, hint: 'Ej: casa con reja verde, timbre no funciona.' }),
+    local.despacho.costo ? h('p', { class: 'muted' }, `Costo de envío: ${local.despacho.costo}`) : null, av);
+  const pagar = h('button', { type: 'submit', class: 'btn grande' }, 'Ir a pagar');
+  form.append(h('p', { class: 'acciones' }, pagar, h('button', { type: 'button', class: 'btn secondary', onclick: () => { history.replaceState(null, '', '#/box'); nav.recargar(); } }, 'Volver a mi box')));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const despacho = { comuna: form.comuna.value, direccion: form.direccion.value, referencia: form.referencia.value };
+    abrirPago(nav, pagar, av, { caja: getCaja(), despacho }, form);
+  });
+  const lineas = getCarrito();
+  root.replaceChildren(h('h1', { class: 'display' }, '¿Dónde te la llevamos?'),
+    h('div', { class: 'layout' }, form,
+      h('aside', { class: 'resumen', 'aria-label': 'Tu box' },
+        h('h2', {}, `Box de ${getCaja()}`),
+        h('ul', { class: 'cart-list' }, lineas.map((l) => h('li', {}, h('span', {}, `${l.cantidad} × ${l.nombre}`), h('span', {}, clp(l.precio * l.cantidad))))),
+        h('div', { class: 'total' }, h('span', {}, 'Total galletas'), h('span', {}, clp(totalCarrito()))))));
+  form.direccion.focus();
 }
 
 /**
  * Reserva el stock del carrito y abre el pago en una ventana emergente sobre la página actual.
  * Cerrar la ventana sin pagar cancela la reserva y libera el stock.
  */
-async function abrirPago(nav, btn, av) {
+async function abrirPago(nav, btn, av, extra = {}, formDespacho = null) {
   if (!getCarrito().length) return;
   if (!esCliente()) {
     if (getSesion()) { av.replaceChildren(alerta('info', 'La cuenta de administrador no hace pedidos.', 'Ingrese con una cuenta de cliente.')); return; }
-    sessionStorage.setItem('brookies.vuelta', '#/carrito');
+    sessionStorage.setItem('brookies.vuelta', '#/box');
     location.hash = '#/ingresar';
     return;
   }
   av.replaceChildren();
   let r;
   try {
-    r = await ocupado(btn, 'Reservando…', () => post('/api/v1/orders/reservations', { items: getCarrito().map((l) => ({ producto_id: l.id, cantidad: l.cantidad })) }));
+    r = await ocupado(btn, 'Reservando…', () => post('/api/v1/orders/reservations', { items: getCarrito().map((l) => ({ producto_id: l.id, cantidad: l.cantidad })), ...extra }));
   } catch (e) {
     if (e.status === 401 || e.status === 403) { location.hash = '#/ingresar'; return; }
-    av.replaceChildren(alerta('error', 'No se pudo reservar.', `${e.message}. Ajuste el carrito e intente de nuevo.`));
+    if (formDespacho && e.errors && e.errors.some((x) => x.field && x.field.startsWith('despacho'))) { mostrarErrores(formDespacho, e, av); return; }
+    av.replaceChildren(alerta('error', 'No se pudo reservar.', `${e.message}. Ajuste su box e intente de nuevo.`));
     return;
   }
 
@@ -213,7 +250,8 @@ async function abrirPago(nav, btn, av) {
 
   const reloj = h('p', { class: 'timer', role: 'timer' });
   const resumen = h('section', { class: 'pago-resumen', 'aria-label': 'Resumen del pedido' },
-    h('h3', {}, 'Tu pedido'),
+    h('h3', {}, r.caja ? `Tu box de ${r.caja}` : 'Tu pedido'),
+    r.despacho ? h('p', { class: 'muted small' }, `Despacho a ${r.despacho.direccion}, ${r.despacho.comuna}`) : null,
     h('ul', { class: 'cart-list' }, r.items.map((i) => h('li', {}, h('span', {}, `${i.cantidad} × ${i.nombre}`), h('span', {}, clp(i.precio_unitario * i.cantidad))))),
     h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, clp(r.total))),
     reloj, h('p', { class: 'muted small' }, 'Guardamos tu stock mientras pagas. Si cierras esta ventana, la reserva se cancela.'));
@@ -280,7 +318,7 @@ export async function pedido(root, nav, id, query) {
     try {
       const p = await get(`/api/v1/orders/${id}`);
       cuerpo.replaceChildren(
-        query.get('nuevo') ? alerta('success', 'Pago aprobado.', 'Recibimos tu pedido y ya lo estamos preparando.') : '', // replaceChildren escribiría "null" como texto
+        query.get('nuevo') ? alerta('success', 'Pago aprobado.', 'Recibimos tu box y la empezamos a hornear. Te avisamos cuando salga.') : '', // replaceChildren escribiría "null" como texto
         pasos(p.estado),
         // productos a un lado; estado, total y pago al otro
         h('div', { class: 'layout' },
@@ -290,6 +328,8 @@ export async function pedido(root, nav, id, query) {
           h('div', { class: 'resumen' },
             h('p', {}, 'Estado: ', estadoTag(p.estado), '  ', h('span', { class: 'muted' }, fecha(p.fecha))),
             h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, clp(p.total))),
+            p.caja ? h('p', {}, `Box de ${p.caja}`) : null,
+            p.despacho ? h('p', {}, 'Despacho a ', h('strong', {}, `${p.despacho.direccion}, ${p.despacho.comuna}`), p.despacho.referencia ? ` (${p.despacho.referencia})` : '') : null,
             p.pago ? h('p', { class: 'muted' }, `Pago ${p.pago.estado_pago} con ${p.pago.metodo_pago}.`) : null,
             h('p', {}, h('a', { class: 'btn secondary', href: '#/pedidos' }, 'Ver mis pedidos')))));
       return p.estado;
@@ -446,26 +486,4 @@ export async function perfil(root) {
     });
     root.replaceChildren(h('h1', {}, 'Mi perfil'), u.rol === 'cliente' ? form : alerta('info', 'La cuenta de administrador no tiene datos de perfil editables.', ''));
   } catch (e) { root.append(alerta('error', 'No pudimos cargar tu perfil.', e.message)); }
-}
-
-// ------------------------------------------------------------------ Local (RF17)
-export async function local(root) {
-  root.append(h('h1', {}, 'El local'), skeletons(1));
-  try {
-    const l = await get('/api/v1/local');
-    const q = encodeURIComponent(l.mapa.consulta);
-    const mapa = h('section', { class: 'panel mapa', 'aria-labelledby': 'mapa-h' },
-      h('h2', { id: 'mapa-h' }, 'Cómo llegar'),
-      l.mapa.referencial ? alerta('info', 'El local se encontrará por esta zona.', '') : null,
-      h('iframe', { class: 'mapa-frame', title: `Mapa: ${l.mapa.consulta}`, src: `https://www.google.com/maps?q=${q}&z=16&output=embed`, loading: 'lazy', referrerpolicy: 'no-referrer-when-downgrade' }),
-      h('p', {}, h('a', { href: `https://www.google.com/maps/search/?api=1&query=${q}`, target: '_blank', rel: 'noopener' }, 'Abrir en Google Maps'), h('span', { class: 'sr-only' }, ' (se abre en otra pestaña)')));
-    root.replaceChildren(h('h1', {}, 'El local'),
-      h('div', { class: 'local-grid' },
-        h('div', { class: 'local-info' },
-          h('div', { class: 'panel' }, h('h2', {}, l.mapa.referencial ? 'Dónde estaremos' : 'Dónde estamos'), h('p', {}, l.direccion)),
-          h('div', { class: 'panel' }, h('h2', {}, 'Horarios'), h('ul', {}, l.horarios.map((x) => h('li', {}, h('strong', {}, `${x.dias}: `), x.horario)))),
-          h('div', { class: 'panel' }, h('h2', {}, 'Contacto y ayuda'), h('p', {}, 'Teléfono: ', h('a', { href: `tel:${l.telefono.replace(/\s/g, '')}` }, l.telefono)), h('p', {}, 'Correo: ', h('a', { href: `mailto:${l.correo_contacto}` }, l.correo_contacto)),
-            h('p', {}, 'Instagram: ', h('a', { href: `https://www.instagram.com/${l.instagram}/`, target: '_blank', rel: 'noopener noreferrer' }, `@${l.instagram}`)))),
-        mapa));
-  } catch (e) { root.append(alerta('error', 'No pudimos cargar los datos del local.', e.message)); }
 }

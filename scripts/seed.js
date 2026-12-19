@@ -11,7 +11,18 @@ const path = require('path');
 const { BSON } = require('mongodb');
 const { connect, close, col, ensureIndexes, COLLECTIONS } = require('../src/config/mongo');
 
+/**
+ * Nombre de la base de producción. El seed BORRA todo, así que se niega a correr contra ella: los datos de
+ * demostración van en otra base (por ejemplo MONGODB_DB=brookies_dev en el .env del computador).
+ */
+const PRODUCCION = process.env.MONGODB_DB_PRODUCCION || 'brookies';
+
 async function main() {
+  const destino = process.env.MONGODB_DB || 'brookies'; // el mismo valor por defecto que usa connect()
+  if (destino === PRODUCCION) {
+    throw new Error(`El seed borra todas las colecciones y no se ejecuta sobre la base de producción "${PRODUCCION}". `
+      + 'Usa otra base, por ejemplo MONGODB_DB=brookies_dev.');
+  }
   const db = await connect();
   const data = BSON.EJSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'seed.json'), 'utf8'));
 

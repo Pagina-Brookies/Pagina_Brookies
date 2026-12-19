@@ -5,6 +5,7 @@ const PREPARATION = ['caliente', 'frio', 'no_aplica'];
 const SORT = ['precio', 'mas_vendido'];
 const CATEGORIES = ['Café', 'Té', 'Galleta'];
 const UNITS = ['g', 'kg', 'ml', 'l', 'unidad'];
+const { comunas: comunasDespacho, TAMANOS_CAJA } = require('../config/despacho');
 
 /** Quita tildes y pasa a minúsculas, para comparar sin importar cómo se escribió ("cafe" = "Café"). */
 function normalize(text) {
@@ -382,7 +383,28 @@ function validateCart(body = {}) {
     if (producto_id !== null) seen.add(producto_id);
     if (producto_id !== null && cantidad !== null) items.push({ producto_id, cantidad });
   });
-  return { errors, data: { items } };
+
+  // Caja (opcional): 4 ó 6. Puede ir incompleta, pero no puede llevar más galletas de las que caben.
+  let caja = null;
+  if (body.caja !== undefined && body.caja !== null) {
+    caja = TAMANOS_CAJA.includes(body.caja) ? body.caja : null;
+    if (caja === null) errors.push({ field: 'caja', message: `debe ser ${TAMANOS_CAJA.join(' ó ')}` });
+    else if (items.reduce((s, it) => s + it.cantidad, 0) > caja) errors.push({ field: 'items', message: `la caja de ${caja} no tiene espacio para tantas galletas` });
+  }
+
+  // Despacho (opcional en la API, el frontend siempre lo manda): comuna de la lista y dirección.
+  let despacho = null;
+  if (body.despacho !== undefined && body.despacho !== null) {
+    const d = typeof body.despacho === 'object' ? body.despacho : {};
+    const comuna = parseLooseEnum(d.comuna, comunasDespacho());
+    const direccion = parseText(d.direccion, { minLen: 5, maxLen: 200 });
+    const referencia = parseOptionalText(d.referencia, 200);
+    if (comuna === null) errors.push({ field: 'despacho.comuna', message: `por ahora despachamos solo a: ${comunasDespacho().join(', ')}` });
+    if (direccion === null) errors.push({ field: 'despacho.direccion', message: 'escriba calle y número (5 a 200 caracteres)' });
+    if (referencia === undefined) errors.push({ field: 'despacho.referencia', message: 'máximo 200 caracteres' });
+    despacho = { comuna, direccion, referencia: referencia || null };
+  }
+  return { errors, data: { items, caja, despacho } };
 }
 
 /**

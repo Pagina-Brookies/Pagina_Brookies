@@ -10,7 +10,7 @@ const badId = (res) => fail(res, 400, { field: 'id', message: 'debe ser un enter
 async function reserve(req, res) {
   const { errors, data } = validateCart(req.body);
   if (errors.length) return fail(res, 400, errors);
-  return ok(res, await Pedido.reserve(req.user, data.items), 201);
+  return ok(res, await Pedido.reserve(req.user, data.items, { caja: data.caja, despacho: data.despacho }), 201);
 }
 
 /** DELETE /api/v1/orders/reservations/:id: el cliente cancela y libera el stock. */
